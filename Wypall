@@ -1,0 +1,178 @@
+import adsk.core, adsk.fusion, traceback
+
+def run(context):
+    ui = None
+    try:
+        app = adsk.core.Application.get()
+        ui = app.userInterface
+        design = adsk.fusion.Design.cast(app.activeProduct)
+
+        if not design:
+            ui.messageBox('Open a Fusion Design first.')
+            return
+
+        root = design.rootComponent
+
+        # -----------------------
+        # Parameters (mm)
+        # -----------------------
+        boxWidth = 118.0
+        boxDepth = 233.0
+        boxHeight = 220.0
+
+        clearance = 1.0
+        wall = 3.0
+        base = 4.0
+
+        frontOpeningWidth = 150.0
+        frontOpeningHeight = 85.0
+        frontOpeningBottom = 65.0
+
+        fingerWidth = 60.0
+        fingerDepth = 25.0
+
+        insideW = boxWidth + clearance
+        insideD = boxDepth + clearance
+        insideH = boxHeight + clearance
+
+        outsideW = insideW + wall * 2
+        outsideD = insideD + wall * 2
+        outsideH = insideH + base
+
+        sketches = root.sketches
+        xy = root.xYConstructionPlane
+
+        # -----------------------
+        # Outside
+        # -----------------------
+        sketch = sketches.add(xy)
+
+        sketch.sketchCurves.sketchLines.addCenterPointRectangle(
+            adsk.core.Point3D.create(0,0,0),
+            adsk.core.Point3D.create(outsideW/20, outsideD/20,0)
+        )
+
+        prof = sketch.profiles.item(0)
+
+        extrudes = root.features.extrudeFeatures
+        extInput = extrudes.createInput(
+            prof,
+            adsk.fusion.FeatureOperations.NewBodyFeatureOperation
+        )
+
+        extInput.setDistanceExtent(
+            False,
+            adsk.core.ValueInput.createByReal(outsideH/10)
+        )
+
+        body = extrudes.add(extInput).bodies.item(0)
+
+        # -----------------------
+        # Hollow shell
+        # -----------------------
+        topFace = None
+        maxZ = -999
+
+        for face in body.faces:
+            pt = face.pointOnFace
+            if pt.z > maxZ:
+                maxZ = pt.z
+                topFace = face
+
+        shells = root.features.shellFeatures
+        shellInput = shells.createInput(
+            adsk.core.ObjectCollection.create()
+        )
+        shellInput.inputEntities.add(topFace)
+        shellInput.insideThickness = adsk.core.ValueInput.createByReal(wall/10)
+        shells.add(shellInput)
+
+        # -----------------------
+        # Front opening
+        # -----------------------
+        yz = root.yZConstructionPlane
+        frontSketch = sketches.add(yz)
+
+        lines = frontSketch.sketchCurves.sketchLines
+
+        x0 = -frontOpeningWidth/20
+        x1 = frontOpeningWidth/20
+
+        z0 = frontOpeningBottom/10
+        z1 = (frontOpeningBottom+frontOpeningHeight)/10
+
+        lines.addTwoPointRectangle(
+            adsk.core.Point3D.create(x0,z0,0),
+            adsk.core.Point3D.create(x1,z1,0)
+        )
+
+        profile = frontSketch.profiles.item(0)
+
+        cutInput = extrudes.createInput(
+            profile,
+            adsk.fusion.FeatureOperations.CutFeatureOperation
+        )
+
+        cutInput.setDistanceExtent(
+            False,
+            adsk.core.ValueInput.createByReal((wall+2)/10)
+        )
+
+        extrudes.add(cutInput)
+
+        # -----------------------
+        # Bottom finger cutout
+        # -----------------------
+        bottomSketch = sketches.add(xy)
+
+        bottomSketch.sketchCurves.sketchLines.addCenterPointRectangle(
+            adsk.core.Point3D.create(
+                0,
+                (outsideD/2-fingerDepth/2)/10,
+                0
+            ),
+            adsk.core.Point3D.create(
+                fingerWidth/20,
+                (outsideD/2)/10,
+                0
+            )
+        )
+
+        profile = bottomSketch.profiles.item(0)
+
+        cutInput = extrudes.createInput(
+            profile,
+            adsk.fusion.FeatureOperations.CutFeatureOperation
+        )
+
+        cutInput.setDistanceExtent(
+            False,
+            adsk.core.ValueInput.createByReal(base/10)
+        )
+
+        extrudes.add(cutInput)
+
+        # -----------------------
+        # Fillet outside edges
+        # -----------------------
+        fillets = root.features.filletFeatures
+
+        edgeCollection = adsk.core.ObjectCollection.create()
+
+        for edge in body.edges:
+            edgeCollection.add(edge)
+
+        filletInput = fillets.createInput()
+        filletInput.addConstantRadiusEdgeSet(
+            edgeCollection,
+            adsk.core.ValueInput.createByReal(0.8),
+            True
+        )
+
+        fillets.add(filletInput)
+
+        ui.messageBox("Holder created successfully.")
+
+    except:
+        if ui:
+            ui.messageBox(traceback.format_exc())
